@@ -414,6 +414,33 @@ static jerry_value_t _effect(const jerry_call_info_t* info, const jerry_value_t 
 }
 
 
+static jerry_value_t _sourceRectAtTime(const jerry_call_info_t* info, const jerry_value_t args[], const jerry_length_t argsCnt)
+{
+    auto data = static_cast<ExpContent*>(jerry_object_get_native_ptr(info->function, &freeCb));
+    auto rect = static_cast<LottieLayer*>(data->data)->srcRect;
+
+    auto x = rect ? rect->min.x : 0.0f;
+    auto y = rect ? rect->min.y : 0.0f;
+    auto w = rect ? rect->max.x - rect->min.x : 0.0f;
+    auto h = rect ? rect->max.y - rect->min.y : 0.0f;
+
+    auto obj = jerry_object();
+    auto top = jerry_number(y);
+    auto left = jerry_number(x);
+    auto width = jerry_number(w);
+    auto height = jerry_number(h);
+    jerry_object_set_sz(obj, "top", top);
+    jerry_object_set_sz(obj, "left", left);
+    jerry_object_set_sz(obj, EXP_WIDTH, width);
+    jerry_object_set_sz(obj, EXP_HEIGHT, height);
+    jerry_value_free(top);
+    jerry_value_free(left);
+    jerry_value_free(width);
+    jerry_value_free(height);
+    return obj;
+}
+
+
 static void _buildLayer(jerry_value_t context, float frameNo, LottieLayer* layer, LottieLayer* comp, LottieExpression* exp)
 {
     auto width = jerry_number(layer->w);
@@ -497,6 +524,11 @@ static void _buildLayer(jerry_value_t context, float frameNo, LottieLayer* layer
     jerry_object_set_sz(context, "toComp", toComp);
     jerry_object_set_native_ptr(toComp, nullptr, layer);
     jerry_value_free(toComp);
+
+    auto sourceRect = jerry_function_external(_sourceRectAtTime);
+    jerry_object_set_sz(context, "sourceRectAtTime", sourceRect);
+    jerry_object_set_native_ptr(sourceRect, &freeCb, _expcontent(exp, frameNo, layer));
+    jerry_value_free(sourceRect);
 
     //content("name"), #look for the named property from a layer
     auto data = _expcontent(exp, frameNo, layer, 2);

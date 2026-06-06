@@ -24,6 +24,8 @@
 #include "tvgCommon.h"
 #include "tvgMath.h"
 #include "tvgScene.h"
+#include "tvgShape.h"
+#include "tvgPicture.h"
 #include "tvgText.h"
 #include "tvgLoader.h"
 #include "tvgLottieModel.h"
@@ -174,6 +176,44 @@ static bool _update(LottieTransform* transform, float frameNo, Matrix& matrix, u
     else opacity = transform->opacity(frameNo, tween, exps);
 
     return true;
+}
+
+
+static bool _contentBounds(Paint* paint, const Matrix& pm, BBox& box)
+{
+    auto m = pm * PAINT(paint)->transform();
+
+    auto expand = [&](const Point& p) {
+        box.min = {std::min(box.min.x, p.x), std::min(box.min.y, p.y)};
+        box.max = {std::max(box.max.x, p.x), std::max(box.max.y, p.y)};
+    };
+
+    switch (paint->type()) {
+        case Type::Shape: {
+            BBox b;
+            b.init();
+            if (!to<ShapeImpl>(paint)->rs.path.bounds(&m, b)) return false;
+            expand(b.min);
+            expand(b.max);
+            return true;
+        }
+        case Type::Picture: {
+            auto p = to<PictureImpl>(paint);
+            expand(Point{0.0f, 0.0f} * m);
+            expand(Point{p->w, 0.0f} * m);
+            expand(Point{p->w, p->h} * m);
+            expand(Point{0.0f, p->h} * m);
+            return true;
+        }
+        case Type::Scene: {
+            auto ret = false;
+            for (auto child : to<SceneImpl>(paint)->paints) {
+                if (_contentBounds(child, m, box)) ret = true;
+            }
+            return ret;
+        }
+        default: return false;
+    }
 }
 
 
@@ -1577,6 +1617,20 @@ void LottieBuilder::updateLayer(LottieComposition* comp, Scene* scene, LottieLay
                 contexts.free();
             }
             break;
+        }
+    }
+
+    //cache the source bounding box
+    if (comp->expressions) {
+        BBox box;
+        box.init();
+        auto ret = false;
+        for (auto child : to<SceneImpl>(layer->scene)->paints) {
+            if (_contentBounds(child, tvg::identity(), box)) ret = true;
+        }
+        if (ret) {
+            if (!layer->srcRect) layer->srcRect = new BBox;
+            *layer->srcRect = box;
         }
     }
 
