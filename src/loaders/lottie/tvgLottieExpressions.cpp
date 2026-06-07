@@ -513,6 +513,16 @@ static void _buildLayer(jerry_value_t context, float frameNo, LottieLayer* layer
 }
 
 
+static bool _is1d(const jerry_value_t v)
+{
+    if (!jerry_value_is_object(v)) return true;
+    auto v1 = jerry_object_get_index(v, 1);
+    auto ret = jerry_value_is_undefined(v1);
+    jerry_value_free(v1);
+    return ret;
+}
+
+
 static jerry_value_t _addsub(const jerry_value_t args[], float addsub)
 {
     //string + string
@@ -528,8 +538,8 @@ static jerry_value_t _addsub(const jerry_value_t args[], float addsub)
     }
 
     //number + number
-    auto n1 = jerry_value_is_number(args[0]);
-    auto n2 = jerry_value_is_number(args[1]);
+    auto n1 = _is1d(args[0]);
+    auto n2 = _is1d(args[1]);
 
     //1d + 1d
     if (n1 && n2) return jerry_number(_number(args[0]) + addsub * _number(args[1]));
@@ -554,7 +564,7 @@ static jerry_value_t _addsub(const jerry_value_t args[], float addsub)
 static jerry_value_t _muldiv(const jerry_value_t arg1, float arg2)
 {
     //1d
-    if (jerry_value_is_number(arg1)) return jerry_number(_number(arg1) * arg2);
+    if (_is1d(arg1)) return jerry_number(_number(arg1) * arg2);
 
     //2d
     return _point2d(_point2d(arg1) * arg2);
