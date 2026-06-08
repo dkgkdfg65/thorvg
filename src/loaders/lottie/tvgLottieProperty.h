@@ -30,7 +30,7 @@
 #include "tvgLottieInterpolator.h"
 #include "tvgLottieExpressions.h"
 #include "tvgLottieModifier.h"
-
+#include "tvgLottieTween.h"
 
 struct LottieFont;
 struct LottieLayer;
@@ -390,10 +390,12 @@ struct LottieGenericProperty : LottieProperty
         return frame->interpolate(frame + 1, frameNo);
     }
 
-    Value operator()(float frameNo, Tween& tween, LottieExpressions* exps)
+    Value operator()(float frameNo, LottieTween& tween, LottieExpressions* exps)
     {
         if (DEFAULT_COND) return operator()(frameNo, exps);
-        return tvg::lerp(operator()(frameNo, exps), operator()(tween.frameNo, exps), tween.progress);
+        auto ret = tvg::lerp(operator()(frameNo, exps), operator()(tween.frameNo, exps), tween.progress);
+        tween.capture(this, ret);
+        return ret;
     }
 
     void copy(MyProperty& rhs, bool shallow = true)
@@ -428,7 +430,7 @@ struct LottieGenericProperty : LottieProperty
         return frame->angle(frame + 1, frameNo);
     }
 
-    float angle(float frameNo, Tween& tween)
+    float angle(float frameNo, LottieTween& tween)
     {
         if (DEFAULT_COND) return angle(frameNo);
         return tvg::lerp(angle(frameNo), angle(tween.frameNo), tween.progress);
@@ -606,7 +608,7 @@ struct LottiePathSet : LottieProperty
         return true;
     }
 
-    bool tweening(float frameNo, RenderPath& out, Matrix* transform, LottieModifier* modifier, Tween& tween, LottieExpressions* exps)
+    bool tweening(float frameNo, RenderPath& out, Matrix* transform, LottieModifier* modifier, LottieTween& tween, LottieExpressions* exps)
     {
         auto& tmp = RenderPath::scratch();
         auto pivot = out.pts.count;
@@ -641,7 +643,7 @@ struct LottiePathSet : LottieProperty
         else return defaultPath(frameNo, out, transform);
     }
 
-    bool operator()(float frameNo, RenderPath& out, Matrix* transform, Tween& tween, LottieExpressions* exps, LottieModifier* modifier = nullptr)
+    bool operator()(float frameNo, RenderPath& out, Matrix* transform, LottieTween& tween, LottieExpressions* exps, LottieModifier* modifier = nullptr)
     {
         if (DEFAULT_COND) return operator()(frameNo, out, transform, exps, modifier);
         return tweening(frameNo, out, transform, modifier, tween, exps);
@@ -729,7 +731,7 @@ struct LottieColorStop : LottieProperty
         return (*frames)[frames->count];
     }
 
-    Result tweening(float frameNo, Fill* fill, Tween& tween, LottieExpressions* exps)
+    Result tweening(float frameNo, Fill* fill, LottieTween& tween, LottieExpressions* exps)
     {
         auto frame = frames->data + _bsearch(frames, frameNo);
         if (tvg::equal(frame->no, frameNo)) return fill->colorStops(frame->value.data, count);
@@ -804,7 +806,7 @@ struct LottieColorStop : LottieProperty
         return fill->colorStops(result.data, count);
     }
 
-    Result operator()(float frameNo, Fill* fill, Tween& tween, LottieExpressions* exps)
+    Result operator()(float frameNo, Fill* fill, LottieTween& tween, LottieExpressions* exps)
     {
         if (DEFAULT_COND) return operator()(frameNo, fill, exps);
         return tweening(frameNo, fill, tween, exps);
