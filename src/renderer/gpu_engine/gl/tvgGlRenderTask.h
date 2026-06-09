@@ -120,10 +120,11 @@ public:
 
     void run() override;
 
+    void append(GlRenderTask* stencil, GlRenderTask* cover);
     void normalizeDrawDepth(int32_t maxDepth) override;
 private:
-    GlRenderTask* mStencilTask;
-    GlRenderTask* mCoverTask;
+    Array<GlRenderTask*> mStencilTasks;
+    Array<GlRenderTask*> mCoverTasks;
     GlStencilMode mStencilMode;
 };
 

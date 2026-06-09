@@ -60,6 +60,7 @@ void GlRenderer::clearDisposes()
     delete (*p);
     mRenderPassStack.clear();
     mSolidBatch.clear();
+    mStencilCoverBatch.clear();
 }
 
 
@@ -190,7 +191,7 @@ RenderRegion GlRenderer::viewportRegion(const RenderRegion& vp, const RenderRegi
 
 static GlRenderTask* drawStencilCover(GlProgram* stencilProgram, GlRenderTask* coverTask, const GlGeometry& geometry,
                                       GlStageBuffer* gpuBuffer, RenderUpdateFlag flag, int32_t depth,
-                                      const Matrix& viewMatrix, const RenderRegion& viewRegion)
+                                      const Matrix& viewMatrix, const RenderRegion& viewRegion, RenderRegion& geometryBounds)
 {
     auto stencilTask = new GlRenderTask(stencilProgram);
     stencilTask->setViewMatrix(viewMatrix);
@@ -198,7 +199,10 @@ static GlRenderTask* drawStencilCover(GlProgram* stencilProgram, GlRenderTask* c
     stencilTask->setViewport(viewRegion);
     geometry.draw(stencilTask, gpuBuffer, flag);
 
-    auto bbox = ((flag & RenderUpdateFlag::Stroke) || (flag & RenderUpdateFlag::GradientStroke)) ? geometry.strokeBounds : geometry.fillBounds;
+    auto stroke = (flag & RenderUpdateFlag::Stroke) || (flag & RenderUpdateFlag::GradientStroke);
+    auto bbox = stroke ? geometry.strokeBounds : geometry.fillBounds;
+    geometryBounds = bbox;
+    if (stroke) geometryBounds = gpuTransformBounds(bbox, geometry.matrix);
 
     float vertex[] = {
         float(bbox.min.x), float(bbox.min.y),
@@ -212,19 +216,19 @@ static GlRenderTask* drawStencilCover(GlProgram* stencilProgram, GlRenderTask* c
 
 static GlRenderTask* drawPrimitiveGeometry(GlProgram* stencilProgram, GlRenderTask* task, const GlGeometry& geometry,
                                            GlStageBuffer* gpuBuffer, RenderUpdateFlag flag, GlStencilMode stencilMode,
-                                           int32_t depth, const Matrix& viewMatrix, const RenderRegion& viewRegion)
+                                           int32_t depth, const Matrix& viewMatrix, const RenderRegion& viewRegion, RenderRegion& stencilBounds)
 {
     if (stencilMode == GlStencilMode::None) {
         geometry.draw(task, gpuBuffer, flag);
         return nullptr;
     }
 
-    return drawStencilCover(stencilProgram, task, geometry, gpuBuffer, flag, depth, viewMatrix, viewRegion);
+    return drawStencilCover(stencilProgram, task, geometry, gpuBuffer, flag, depth, viewMatrix, viewRegion, stencilBounds);
 }
 
-static void addPrimitiveTask(GlRenderPass* pass, GlRenderTask* task, GlRenderTask* stencilTask, GlStencilMode stencilMode)
+static void addPrimitiveTask(GlRenderPass* pass, GlStencilCoverBatch& batch, GlRenderTask* task, GlRenderTask* stencilTask, GlStencilMode stencilMode, const RenderRegion& stencilBounds)
 {
-    if (stencilTask) pass->addRenderTask(new GlStencilCoverTask(stencilTask, task, stencilMode));
+    if (stencilTask) batch.draw(pass, stencilTask, task, stencilMode, stencilBounds);
     else pass->addRenderTask(task);
 }
 
@@ -311,11 +315,12 @@ void GlRenderer::drawPrimitive(GlShape& sdata, const RenderColor& c, RenderUpdat
     task->setVertexColor(c.r / 255.f, c.g / 255.f, c.b / 255.f, a / 255.f);
     task->setViewport(viewRegion);
 
-    auto stencilTask = drawPrimitiveGeometry(mPrograms[RT_Stencil], task, sdata.geometry, &mGpuBuffer, flag, stencilMode, depth, viewMatrix, viewRegion);
+    RenderRegion stencilBounds{};
+    auto stencilTask = drawPrimitiveGeometry(mPrograms[RT_Stencil], task, sdata.geometry, &mGpuBuffer, flag, stencilMode, depth, viewMatrix, viewRegion, stencilBounds);
     // Keep BlendRegion on the existing solid-shape blend UBO slot.
     bindBlendTarget(task, dstCopyFbo, viewRegion, 2);
 
-    addPrimitiveTask(currentPass(), task, stencilTask, stencilMode);
+    addPrimitiveTask(currentPass(), mStencilCoverBatch, task, stencilTask, stencilMode, stencilBounds);
 }
 
 void GlRenderer::drawPrimitive(GlShape& sdata, const Fill* fill, RenderUpdateFlag flag, int32_t depth)
@@ -369,7 +374,8 @@ void GlRenderer::drawPrimitive(GlShape& sdata, const Fill* fill, RenderUpdateFla
     task->setViewport(viewRegion);
 
     GlStencilMode stencilMode = sdata.geometry.getStencilMode(flag);
-    auto stencilTask = drawPrimitiveGeometry(mPrograms[RT_Stencil], task, sdata.geometry, &mGpuBuffer, flag, stencilMode, depth, viewMatrix, viewRegion);
+    RenderRegion stencilBounds{};
+    auto stencilTask = drawPrimitiveGeometry(mPrograms[RT_Stencil], task, sdata.geometry, &mGpuBuffer, flag, stencilMode, depth, viewMatrix, viewRegion, stencilBounds);
 
     // transform buffer (inverse fill-space transform)
     float invMat3[GL_MAT3_STD140_SIZE];
@@ -484,7 +490,7 @@ void GlRenderer::drawPrimitive(GlShape& sdata, const Fill* fill, RenderUpdateFla
     // TransformInfo uses slot 0 and GradientInfo uses slot 2, so BlendRegion moves to 3.
     bindBlendTarget(task, dstCopyFbo, viewRegion, 3);
 
-    addPrimitiveTask(currentPass(), task, stencilTask, stencilMode);
+    addPrimitiveTask(currentPass(), mStencilCoverBatch, task, stencilTask, stencilMode, stencilBounds);
 }
 
 

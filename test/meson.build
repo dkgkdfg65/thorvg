@@ -5,6 +5,7 @@ if lib_type == 'static'
 endif
 
 test_dep = []
+test_inc = headers
 if host_machine.system() == 'darwin'
     test_dep += declare_dependency(link_args: ['-framework', 'Cocoa', '-framework', 'IOKit'])
 endif
@@ -27,6 +28,14 @@ test_file = [
 ]
 
 if gl_engine
+    test_file += ['testGlRenderTask.cpp']
+    test_inc += [
+        include_directories('../src/common'),
+        include_directories('../src/renderer'),
+        include_directories('../src/renderer/gpu_engine'),
+        include_directories('../src/renderer/gpu_engine/gl')
+    ]
+
     test_egl_dep = dependency('egl', required: false)
 
     if gl_variant == 'OpenGL ES'
@@ -57,7 +66,7 @@ endif
 
 tests = executable('tvgUnitTests',
     test_file,
-    include_directories : headers,
+    include_directories : test_inc,
     link_with : thorvg_lib,
     cpp_args : test_compiler_flags,
     dependencies : test_dep)

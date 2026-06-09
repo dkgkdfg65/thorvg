@@ -31,6 +31,7 @@
 #include "tvgGlRenderPass.h"
 #include "tvgGlEffect.h"
 #include "tvgGlSolidBatch.h"
+#include "tvgGlStencilCoverBatch.h"
 
 struct GlRenderer : RenderMethod
 {
@@ -230,6 +231,7 @@ private:
     Array<GlCompositor*> mComposeStack;
     TextureMgr mTextures;
     GlSolidBatch mSolidBatch;
+    GlStencilCoverBatch mStencilCoverBatch;
 
     //Disposed resources. They should be released on synced call.
     struct {
