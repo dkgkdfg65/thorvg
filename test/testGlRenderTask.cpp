@@ -44,3 +44,13 @@ TEST_CASE("GL stencil cover batch appends disjoint geometry bounds", "[tvgGlEngi
     batch.draw(&pass, new GlRenderTask(nullptr), new GlRenderTask(nullptr), GlStencilMode::FillEvenOdd, {{24, 0}, {34, 10}});
     REQUIRE(pass.lastTask() != second);
 }
+
+TEST_CASE("GL stencil cover viewport clips geometry bounds to current view bounds", "[tvgGlEngine]")
+{
+    auto viewport = glStencilCoverViewport({{0, 0}, {1280, 1280}}, {{128, 128}, {256, 256}}, {{100, 100}, {300, 300}});
+
+    REQUIRE(viewport == RenderRegion{{128, 1024}, {256, 1152}});
+
+    viewport = glStencilCoverViewport({{0, 0}, {1280, 1280}}, {{128, 128}, {256, 256}}, {{0, 0}, {10, 10}});
+    REQUIRE(viewport == RenderRegion{{128, 1152}, {128, 1152}});
+}

@@ -35,6 +35,29 @@ constexpr float MIN_GL_STROKE_ALPHA = 0.25f;
 constexpr uint32_t GL_MAT3_STD140_SIZE = 12; // mat3 is 3 vec4 columns in std140
 constexpr uint32_t GL_MAT3_STD140_BYTES = GL_MAT3_STD140_SIZE * sizeof(float);
 
+static inline RenderRegion glViewportRegion(const RenderRegion& vp, const RenderRegion& bbox)
+{
+    auto x = bbox.sx() - vp.sx();
+    auto y = bbox.sy() - vp.sy();
+    auto w = bbox.sw();
+    auto h = bbox.sh();
+    auto yGl = vp.sh() - y - h;
+
+    return {{x, yGl}, {x + w, yGl + h}};
+}
+
+
+static inline RenderRegion glStencilCoverViewport(const RenderRegion& passViewport, const RenderRegion& viewBounds, const RenderRegion& geometryBounds)
+{
+    // passViewport is only the coordinate space for GL scissor conversion.
+    // viewBounds owns the current clipped paint region and may be narrower,
+    // especially for fast-tracked Lottie root/precomp clips.
+    auto bounds = geometryBounds;
+    bounds.intersect(viewBounds);
+    return glViewportRegion(passViewport, bounds);
+}
+
+
 // All GPU matrices use column major order.
 static inline void getMatrix3(const Matrix& mat3, float* matOut)
 {

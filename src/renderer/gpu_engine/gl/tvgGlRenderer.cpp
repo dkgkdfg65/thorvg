@@ -180,29 +180,28 @@ void GlRenderer::initShaders()
 
 RenderRegion GlRenderer::viewportRegion(const RenderRegion& vp, const RenderRegion& bbox)
 {
-    auto x = bbox.sx() - vp.sx();
-    auto y = bbox.sy() - vp.sy();
-    auto w = bbox.sw();
-    auto h = bbox.sh();
-    auto yGl = vp.sh() - y - h;
-
-    return {{x, yGl}, {x + w, yGl + h}};
+    return glViewportRegion(vp, bbox);
 }
 
 static GlRenderTask* drawStencilCover(GlProgram* stencilProgram, GlRenderTask* coverTask, const GlGeometry& geometry,
                                       GlStageBuffer* gpuBuffer, RenderUpdateFlag flag, int32_t depth,
-                                      const Matrix& viewMatrix, const RenderRegion& viewRegion, RenderRegion& geometryBounds)
+                                      const Matrix& viewMatrix, const RenderRegion& passViewport,
+                                      const RenderRegion& viewBounds, RenderRegion& geometryBounds)
 {
     auto stencilTask = new GlRenderTask(stencilProgram);
     stencilTask->setViewMatrix(viewMatrix);
     stencilTask->setDrawDepth(depth);
-    stencilTask->setViewport(viewRegion);
     geometry.draw(stencilTask, gpuBuffer, flag);
 
     auto stroke = (flag & RenderUpdateFlag::Stroke) || (flag & RenderUpdateFlag::GradientStroke);
     auto bbox = stroke ? geometry.strokeBounds : geometry.fillBounds;
     geometryBounds = bbox;
     if (stroke) geometryBounds = gpuTransformBounds(bbox, geometry.matrix);
+    geometryBounds.intersect(viewBounds);
+
+    auto stencilViewport = glStencilCoverViewport(passViewport, viewBounds, geometryBounds);
+    stencilTask->setViewport(stencilViewport);
+    coverTask->setViewport(stencilViewport);
 
     float vertex[] = {
         float(bbox.min.x), float(bbox.min.y),
@@ -216,14 +215,15 @@ static GlRenderTask* drawStencilCover(GlProgram* stencilProgram, GlRenderTask* c
 
 static GlRenderTask* drawPrimitiveGeometry(GlProgram* stencilProgram, GlRenderTask* task, const GlGeometry& geometry,
                                            GlStageBuffer* gpuBuffer, RenderUpdateFlag flag, GlStencilMode stencilMode,
-                                           int32_t depth, const Matrix& viewMatrix, const RenderRegion& viewRegion, RenderRegion& stencilBounds)
+                                           int32_t depth, const Matrix& viewMatrix, const RenderRegion& passViewport,
+                                           const RenderRegion& viewBounds, RenderRegion& stencilBounds)
 {
     if (stencilMode == GlStencilMode::None) {
         geometry.draw(task, gpuBuffer, flag);
         return nullptr;
     }
 
-    return drawStencilCover(stencilProgram, task, geometry, gpuBuffer, flag, depth, viewMatrix, viewRegion, stencilBounds);
+    return drawStencilCover(stencilProgram, task, geometry, gpuBuffer, flag, depth, viewMatrix, passViewport, viewBounds, stencilBounds);
 }
 
 static void addPrimitiveTask(GlRenderPass* pass, GlStencilCoverBatch& batch, GlRenderTask* task, GlRenderTask* stencilTask, GlStencilMode stencilMode, const RenderRegion& stencilBounds)
@@ -282,9 +282,14 @@ void GlRenderer::drawPrimitive(GlShape& sdata, const RenderColor& c, RenderUpdat
 
     auto blendShape = (mBlendMethod != BlendMethod::Normal);
     auto vp = currentPass()->getViewport();
-    auto bbox = blendShape ? sdata.geometry.getBounds() : sdata.geometry.viewport;
+    // geometry.viewport carries the fast-tracked clip bounds; the pass
+    // viewport can still be the full framebuffer.
+    auto viewBounds = sdata.geometry.viewport;
+    viewBounds.intersect(vp);
+    if (viewBounds.invalid()) return;
 
-    bbox.intersect(vp);
+    auto bbox = blendShape ? sdata.geometry.getBounds() : viewBounds;
+    bbox.intersect(viewBounds);
     if (bbox.invalid()) return;
 
     auto viewRegion = viewportRegion(vp, bbox);
@@ -295,7 +300,10 @@ void GlRenderer::drawPrimitive(GlShape& sdata, const RenderColor& c, RenderUpdat
         return;
     }
 
-    if (!sdata.clips.empty()) mSolidBatch.clear();
+    if (!sdata.clips.empty()) {
+        mSolidBatch.clear();
+        mStencilCoverBatch.clear();
+    }
 
     GlRenderTarget* dstCopyFbo = nullptr;
     auto task = createPrimitiveTask(RT_Color, BlendSource::Solid, viewRegion, dstCopyFbo);
@@ -316,7 +324,7 @@ void GlRenderer::drawPrimitive(GlShape& sdata, const RenderColor& c, RenderUpdat
     task->setViewport(viewRegion);
 
     RenderRegion stencilBounds{};
-    auto stencilTask = drawPrimitiveGeometry(mPrograms[RT_Stencil], task, sdata.geometry, &mGpuBuffer, flag, stencilMode, depth, viewMatrix, viewRegion, stencilBounds);
+    auto stencilTask = drawPrimitiveGeometry(mPrograms[RT_Stencil], task, sdata.geometry, &mGpuBuffer, flag, stencilMode, depth, viewMatrix, vp, viewBounds, stencilBounds);
     // Keep BlendRegion on the existing solid-shape blend UBO slot.
     bindBlendTarget(task, dstCopyFbo, viewRegion, 2);
 
@@ -329,8 +337,14 @@ void GlRenderer::drawPrimitive(GlShape& sdata, const Fill* fill, RenderUpdateFla
 
     auto blendShape = (mBlendMethod != BlendMethod::Normal);
     auto vp = currentPass()->getViewport();
-    auto bbox = blendShape ? sdata.geometry.getBounds() : sdata.geometry.viewport;
-    bbox.intersect(vp);
+    // geometry.viewport carries the fast-tracked clip bounds; the pass
+    // viewport can still be the full framebuffer.
+    auto viewBounds = sdata.geometry.viewport;
+    viewBounds.intersect(vp);
+    if (viewBounds.invalid()) return;
+
+    auto bbox = blendShape ? sdata.geometry.getBounds() : viewBounds;
+    bbox.intersect(viewBounds);
     if (bbox.invalid()) return;
 
     const Fill::ColorStop* stops = nullptr;
@@ -373,9 +387,11 @@ void GlRenderer::drawPrimitive(GlShape& sdata, const Fill* fill, RenderUpdateFla
 
     task->setViewport(viewRegion);
 
+    if (!sdata.clips.empty()) mStencilCoverBatch.clear();
+
     GlStencilMode stencilMode = sdata.geometry.getStencilMode(flag);
     RenderRegion stencilBounds{};
-    auto stencilTask = drawPrimitiveGeometry(mPrograms[RT_Stencil], task, sdata.geometry, &mGpuBuffer, flag, stencilMode, depth, viewMatrix, viewRegion, stencilBounds);
+    auto stencilTask = drawPrimitiveGeometry(mPrograms[RT_Stencil], task, sdata.geometry, &mGpuBuffer, flag, stencilMode, depth, viewMatrix, vp, viewBounds, stencilBounds);
 
     // transform buffer (inverse fill-space transform)
     float invMat3[GL_MAT3_STD140_SIZE];
@@ -494,8 +510,13 @@ void GlRenderer::drawPrimitive(GlShape& sdata, const Fill* fill, RenderUpdateFla
 }
 
 
-void GlRenderer::drawClip(Array<RenderData>& clips)
+void GlRenderer::drawClip(Array<RenderData>& clips, const RenderRegion& viewBounds)
 {
+    if (viewBounds.invalid()) return;
+
+    // Clip masks must stay inside the target paint view bounds. Fast-tracked
+    // Lottie clips narrow geometry.viewport while the pass viewport remains
+    // full-size; using the pass viewport here can affect neighboring animations.
     uint32_t identityVertexOffset = 0;
     uint32_t identityIndexOffset = 0;
     auto identityReady = false;
@@ -507,8 +528,9 @@ void GlRenderer::drawClip(Array<RenderData>& clips)
         clipDepths[i] = currentPass()->nextDrawDepth();
     }
 
-    const auto& vp = currentPass()->getViewport();
+    const auto& passViewport = currentPass()->getViewport();
     const auto& viewMatrix = currentPass()->getViewMatrix();
+    const auto viewRegion = glViewportRegion(passViewport, viewBounds);
 
     for (uint32_t i = 0; i < clips.count; ++i) {
         auto sdata = static_cast<GlShape*>(clips[i]);
@@ -526,19 +548,16 @@ void GlRenderer::drawClip(Array<RenderData>& clips)
         clipTask->setViewMatrix(_viewMatrix(sdata->geometry, viewMatrix, flag));
         sdata->geometry.draw(clipTask, &mGpuBuffer, flag);
 
-        auto bbox = sdata->geometry.viewport;
-        bbox.intersect(vp);
-
-        auto x = bbox.sx() - vp.sx();
-        auto y = vp.sh() - (bbox.sy() - vp.sy()) - bbox.sh();
-        clipTask->setViewport({{x, y}, {x + bbox.sw(), y + bbox.sh()}});
+        auto clipBounds = sdata->geometry.getBounds();
+        clipBounds.intersect(viewBounds);
+        clipTask->setViewport(glViewportRegion(passViewport, clipBounds));
 
         auto maskTask = new GlRenderTask(mPrograms[RT_Stencil]);
 
         maskTask->setDrawDepth(clipDepths[i]);
         maskTask->addVertexLayout(GlVertexLayout{0, 2, 2 * sizeof(float), identityVertexOffset});
         maskTask->setDrawRange(identityIndexOffset, RECT_INDEX_COUNT);
-        maskTask->setViewport({{0, 0}, {vp.sw(), vp.sh()}});
+        maskTask->setViewport(viewRegion);
 
         currentPass()->addRenderTask(new GlClipTask(clipTask, maskTask));
     }
@@ -1150,11 +1169,9 @@ bool GlRenderer::renderImage(void* data)
     if (bbox.invalid()) return true;
     if (!sdata->geometry.drawable(RenderUpdateFlag::Image)) return true;
 
-    auto x = bbox.sx() - vp.sx();
-    auto y = bbox.sy() - vp.sy();
     auto drawDepth = currentPass()->nextDrawDepth();
 
-    if (!sdata->clips.empty()) drawClip(sdata->clips);
+    if (!sdata->clips.empty()) drawClip(sdata->clips, bbox);
 
     auto task = new GlRenderTask(mPrograms[RT_Image]);
     task->setDrawDepth(drawDepth);
@@ -1178,11 +1195,9 @@ bool GlRenderer::renderImage(void* data)
     // texture id
     task->addBindResource(GlBindingResource{0, sdata->texId, task->getProgram()->getUniformLocation("uTexture")});
 
-    y = vp.sh() - y - bbox.sh();
-    auto x2 = x + bbox.sw();
-    auto y2 = y + bbox.sh();
-
-    task->setViewport({{x, y}, {x2, y2}});
+    auto taskBounds = bbox;
+    taskBounds.intersect(vp);
+    task->setViewport(viewportRegion(vp, taskBounds));
 
     currentPass()->addRenderTask(task);
 
@@ -1209,7 +1224,7 @@ bool GlRenderer::renderShape(RenderData data)
     if (sdata->validFill) drawDepth1 = currentPass()->nextDrawDepth();
     if (sdata->validStroke) drawDepth2 = currentPass()->nextDrawDepth();
 
-    if (!sdata->clips.empty()) drawClip(sdata->clips);
+    if (!sdata->clips.empty()) drawClip(sdata->clips, bbox);
 
     auto processFill = [&]() {
         if (sdata->validFill) {
