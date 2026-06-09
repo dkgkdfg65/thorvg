@@ -195,8 +195,7 @@ static GlRenderTask* drawStencilCover(GlProgram* stencilProgram, GlRenderTask* c
 
     auto stroke = (flag & RenderUpdateFlag::Stroke) || (flag & RenderUpdateFlag::GradientStroke);
     auto bbox = stroke ? geometry.strokeBounds : geometry.fillBounds;
-    geometryBounds = bbox;
-    if (stroke) geometryBounds = gpuTransformBounds(bbox, geometry.matrix);
+    geometryBounds = stroke ? gpuTransformBounds(bbox, geometry.matrix) : bbox;
     geometryBounds.intersect(viewBounds);
 
     auto stencilViewport = glStencilCoverViewport(passViewport, viewBounds, geometryBounds);
@@ -288,7 +287,8 @@ void GlRenderer::drawPrimitive(GlShape& sdata, const RenderColor& c, RenderUpdat
     viewBounds.intersect(vp);
     if (viewBounds.invalid()) return;
 
-    auto bbox = blendShape ? sdata.geometry.getBounds() : viewBounds;
+    auto stroke = (flag & RenderUpdateFlag::Stroke) || (flag & RenderUpdateFlag::GradientStroke);
+    auto bbox = stroke ? gpuTransformBounds(sdata.geometry.strokeBounds, sdata.geometry.matrix) : sdata.geometry.fillBounds;
     bbox.intersect(viewBounds);
     if (bbox.invalid()) return;
 
@@ -296,7 +296,7 @@ void GlRenderer::drawPrimitive(GlShape& sdata, const RenderColor& c, RenderUpdat
     auto stencilMode = sdata.geometry.getStencilMode(flag);
 
     if (!blendShape && stencilMode == GlStencilMode::None && sdata.clips.empty()) {
-        mSolidBatch.draw(*this, sdata, c, depth, viewRegion);
+        mSolidBatch.draw(*this, sdata, c, depth, viewRegion, viewportRegion(vp, viewBounds));
         return;
     }
 
@@ -335,7 +335,6 @@ void GlRenderer::drawPrimitive(GlShape& sdata, const Fill* fill, RenderUpdateFla
 {
     if (!sdata.geometry.drawable(flag)) return;
 
-    auto blendShape = (mBlendMethod != BlendMethod::Normal);
     auto vp = currentPass()->getViewport();
     // geometry.viewport carries the fast-tracked clip bounds; the pass
     // viewport can still be the full framebuffer.
@@ -343,7 +342,8 @@ void GlRenderer::drawPrimitive(GlShape& sdata, const Fill* fill, RenderUpdateFla
     viewBounds.intersect(vp);
     if (viewBounds.invalid()) return;
 
-    auto bbox = blendShape ? sdata.geometry.getBounds() : viewBounds;
+    auto stroke = (flag & RenderUpdateFlag::Stroke) || (flag & RenderUpdateFlag::GradientStroke);
+    auto bbox = stroke ? gpuTransformBounds(sdata.geometry.strokeBounds, sdata.geometry.matrix) : sdata.geometry.fillBounds;
     bbox.intersect(viewBounds);
     if (bbox.invalid()) return;
 
